@@ -2,16 +2,15 @@ import os
 import sys
 import time
 import cv2
-import numpy as np
 import streamlit as st
-from PIL import Image
-import pandas as pd
 import matplotlib.pyplot as plt
 from emotion_detector import EmotionDetector
 from spotify_recommender import SpotifyRecommender
 from voice_assistant import VoiceAssistant
 from wellness_suggestions import WellnessSuggestions
 from logger import EmotionLogger
+from audio_emotion_detector import AudioEmotionDetector
+from st_audiorec import st_audiorec
 
 # Set page config
 st.set_page_config(
@@ -319,6 +318,7 @@ class EmotionPodcastApp:
     def __init__(self):
         """Initialize the Streamlit app."""
         self.emotion_detector = None
+        self.audio_emotion_detector = None
         self.spotify = None
         self.voice = None
         self.wellness = None
@@ -396,6 +396,7 @@ class EmotionPodcastApp:
             self.voice = VoiceAssistant()
             self.wellness = WellnessSuggestions()
             self.logger = EmotionLogger()
+            self.audio_emotion_detector = AudioEmotionDetector()
             
         except Exception as e:
             st.error(f"Error initializing components: {e}")
@@ -647,7 +648,15 @@ class EmotionPodcastApp:
                 <h3 style="color: #2c3e50; margin-bottom: 1rem; font-weight: 600;">⚙️ Settings</h3>
             </div>
             """, unsafe_allow_html=True)
-            
+
+            # Input mode: Face vs Voice
+            input_mode = st.radio(
+                "Input Mode",
+                options=["Face (Camera)", "Voice (Recording)"],
+                index=0 if st.session_state.get("input_mode", "Face (Camera)") == "Face (Camera)" else 1,
+            )
+            st.session_state.input_mode = input_mode
+
             # Toggle voice feedback
             voice_enabled = st.toggle("🎤 Enable Voice Feedback", value=st.session_state.voice_enabled)
             if voice_enabled != st.session_state.voice_enabled:
@@ -704,92 +713,153 @@ class EmotionPodcastApp:
             st.markdown("""
             <div class="camera-container">
                 <h3 style="color: #2c3e50; margin-bottom: 1.5rem; font-weight: 600; text-align: center;">
-                    🎥 Emotion Detection
+                    🎥 / 🎙 Emotion Detection
                 </h3>
             </div>
             """, unsafe_allow_html=True)
-            
-            # Camera feed
-            if st.button("🎬 Start Camera" if not st.session_state.camera_active else "🛑 Stop Camera"):
-                st.session_state.camera_active = not st.session_state.camera_active
-                
-                # Voice feedback for camera status
-                if st.session_state.get('voice_enabled', True):
-                    try:
-                        if st.session_state.camera_active:
-                            self.voice.speak_simple("Camera activated. I'm now analyzing your emotions.")
-                        else:
-                            self.voice.speak_simple("Camera deactivated.")
-                    except Exception as e:
-                        st.warning(f"Voice assistant error: {e}")
-                        st.session_state.voice_enabled = False
-                
-                st.experimental_rerun()
-            
-            if st.session_state.camera_active:
-                # Initialize camera if not already done
-                if self.camera is None or not self.camera.isOpened():
-                    self.camera = cv2.VideoCapture(0)
-                
-                # Process frames
-                frame_placeholder = st.empty()
-                
-                while st.session_state.camera_active:
-                    ret, frame = self.camera.read()
-                    
-                    if not ret:
-                        st.error("Failed to capture frame from camera.")
-                        break
-                    
-                    # Detect emotions (works with both model and lightweight approach)
-                    emotions = self.emotion_detector.detect_emotion(frame)
-                    
-                    # Debug: Show detected emotions
-                    if emotions:
-                        st.sidebar.info(f"Detected Emotion: {emotions[0]}")
-                        # Also update session state immediately for debugging
-                        st.session_state.last_emotion = emotions[0]
-                        st.session_state.last_emotion_time = time.time()
-                    
-                    # Process new emotions
-                    current_time = time.time()
-                    if emotions and (not hasattr(st.session_state, 'last_emotion_time') or 
-                                   (current_time - st.session_state.get('last_emotion_time', 0)) > self.emotion_cooldown):
-                        # Create emotion data structure
-                        emotion_data = {
-                            'emotion': emotions[0],
-                            'confidence': 0.8  # Default confidence
-                        }
-                        self._process_emotion(emotion_data)
-                    
-                    # Display the frame with emotion info
-                    frame = self._display_emotion_info(frame, emotions)
-                    
-                    # Convert from BGR to RGB for display
-                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    frame_placeholder.image(frame, channels="RGB")
-                    
-                    # Small delay to reduce CPU usage
-                    time.sleep(0.1)
-                    
-                    # Check if we should stop
-                    if not st.session_state.get('camera_active', False):
-                        break
-                
-                # Release camera when done
-                if self.camera is not None:
-                    self.camera.release()
-                    self.camera = None
-                    
+
+            # Decide behaviour based on selected input mode
+            input_mode = st.session_state.get("input_mode", "Face (Camera)")
+
+            if input_mode == "Face (Camera)":
+                # Camera feed
+                if st.button("🎬 Start Camera" if not st.session_state.camera_active else "🛑 Stop Camera"):
+                    st.session_state.camera_active = not st.session_state.camera_active
+
+                    # Voice feedback for camera status
+                    if st.session_state.get('voice_enabled', True):
+                        try:
+                            if st.session_state.camera_active:
+                                self.voice.speak_simple("Camera activated. I'm now analyzing your emotions.")
+                            else:
+                                self.voice.speak_simple("Camera deactivated.")
+                        except Exception as e:
+                            st.warning(f"Voice assistant error: {e}")
+                            st.session_state.voice_enabled = False
+
+                    st.experimental_rerun()
+
+                if st.session_state.camera_active:
+                    # Initialize camera if not already done
+                    if self.camera is None or not self.camera.isOpened():
+                        self.camera = cv2.VideoCapture(0)
+
+                    # Process frames
+                    frame_placeholder = st.empty()
+
+                    while st.session_state.camera_active:
+                        ret, frame = self.camera.read()
+
+                        if not ret:
+                            st.error("Failed to capture frame from camera.")
+                            break
+
+                        # Detect emotions (works with both model and lightweight approach)
+                        emotions = self.emotion_detector.detect_emotion(frame)
+
+                        # Debug: Show detected emotions
+                        if emotions:
+                            st.sidebar.info(f"Detected Emotion: {emotions[0]}")
+                            # Also update session state immediately for debugging
+                            st.session_state.last_emotion = emotions[0]
+                            st.session_state.last_emotion_time = time.time()
+
+                        # Process new emotions
+                        current_time = time.time()
+                        if emotions and (not hasattr(st.session_state, 'last_emotion_time') or
+                                         (current_time - st.session_state.get('last_emotion_time', 0)) > self.emotion_cooldown):
+                            # Create emotion data structure
+                            emotion_data = {
+                                'emotion': emotions[0],
+                                'confidence': 0.8  # Default confidence
+                            }
+                            self._process_emotion(emotion_data)
+
+                        # Display the frame with emotion info
+                        frame = self._display_emotion_info(frame, emotions)
+
+                        # Convert from BGR to RGB for display
+                        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                        frame_placeholder.image(frame, channels="RGB")
+
+                        # Small delay to reduce CPU usage
+                        time.sleep(0.1)
+
+                        # Check if we should stop
+                        if not st.session_state.get('camera_active', False):
+                            break
+
+                    # Release camera when done
+                    if self.camera is not None:
+                        self.camera.release()
+                        self.camera = None
+
+                else:
+                    # Show professional placeholder when camera is off
+                    st.markdown("""
+                    <div style="background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 20px; padding: 3rem; text-align: center; border: 2px dashed rgba(102, 126, 234, 0.3); margin: 1rem 0;">
+                        <div style="font-size: 4rem; margin-bottom: 1rem;">📷</div>
+                        <h3 style="color: #2c3e50; margin-bottom: 1rem;">Camera Ready</h3>
+                        <p style="color: #7f8c8d; margin-bottom: 0;">Click "Start Camera" to begin emotion detection</p>
+                    </div>
+                    """, unsafe_allow_html=True)
+
             else:
-                # Show professional placeholder when camera is off
+                # Voice recording input mode (live + upload)
                 st.markdown("""
-                <div style="background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 20px; padding: 3rem; text-align: center; border: 2px dashed rgba(102, 126, 234, 0.3); margin: 1rem 0;">
-                    <div style="font-size: 4rem; margin-bottom: 1rem;">📷</div>
-                    <h3 style="color: #2c3e50; margin-bottom: 1rem;">Camera Ready</h3>
-                    <p style="color: #7f8c8d; margin-bottom: 0;">Click "Start Camera" to begin emotion detection</p>
+                <div style="background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 20px; padding: 2rem; text-align: left; border: 1px solid rgba(255, 255, 255, 0.2); margin: 1rem 0;">
+                    <h4 style="color: #2c3e50; margin-bottom: 0.5rem;">🎙 Voice-Based Emotion Detection</h4>
+                    <p style="color: #7f8c8d; margin-bottom: 0.5rem;">
+                        You can either record your voice live or upload an existing audio file (3–10 seconds).
+                        We analyze your voice tone to estimate your emotion and then recommend podcasts and wellness tips.
+                    </p>
                 </div>
                 """, unsafe_allow_html=True)
+
+                tab_live, tab_upload = st.tabs(["🎤 Live recording", "📂 Upload audio file"])
+
+                with tab_live:
+                    st.write("Click below to record a short voice clip directly from your microphone.")
+                    audio_bytes = st_audiorec()
+
+                    if audio_bytes is not None:
+                        st.audio(audio_bytes, format="audio/wav")
+                        if st.button("🔍 Analyze Live Recording"):
+                            try:
+                                emotion, confidence = self.audio_emotion_detector.detect_emotion_from_bytes(audio_bytes)
+                                emotion_data = {
+                                    "emotion": emotion,
+                                    "confidence": confidence,
+                                }
+                                self._process_emotion(emotion_data)
+                                st.success(f"Detected emotion from live voice: {emotion.capitalize()} (confidence {confidence:.2f})")
+                            except Exception as e:
+                                st.error(f"Error analyzing live audio: {e}")
+
+                with tab_upload:
+                    audio_file = st.file_uploader(
+                        "Upload a voice recording (WAV/MP3/OGG/M4A)",
+                        type=["wav", "mp3", "ogg", "m4a"],
+                        accept_multiple_files=False,
+                    )
+
+                    if audio_file is not None:
+                        st.audio(audio_file, format="audio/wav")
+
+                        if st.button("🔍 Analyze Uploaded Audio"):
+                            try:
+                                file_bytes = audio_file.read()
+                                emotion, confidence = self.audio_emotion_detector.detect_emotion_from_bytes(file_bytes)
+
+                                emotion_data = {
+                                    "emotion": emotion,
+                                    "confidence": confidence,
+                                }
+                                self._process_emotion(emotion_data)
+                                st.success(f"Detected emotion from file: {emotion.capitalize()} (confidence {confidence:.2f})")
+
+                            except Exception as e:
+                                st.error(f"Error analyzing uploaded audio: {e}")
             
             # Display current emotion with professional styling
             if 'last_emotion' in st.session_state and st.session_state.last_emotion:

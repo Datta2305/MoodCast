@@ -13,6 +13,11 @@ python-dotenv==1.0.0
 Flask==2.3.3
 streamlit==1.26.0
 
+# Audio processing for voice-based emotion detection
+librosa==0.10.1
+soundfile==0.12.1
+streamlit-audiorec==0.1.0
+
 # Model training
 tensorflow-addons==0.21.0
 scikit-learn==1.3.0
