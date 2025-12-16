@@ -661,7 +661,7 @@ class EmotionPodcastApp:
             voice_enabled = st.toggle("🎤 Enable Voice Feedback", value=st.session_state.voice_enabled)
             if voice_enabled != st.session_state.voice_enabled:
                 st.session_state.voice_enabled = voice_enabled
-                st.experimental_rerun()
+                st.rerun()
             
             st.markdown("""
             <div style="background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 15px; padding: 1.5rem; margin: 1rem 0; border: 1px solid rgba(255, 255, 255, 0.2);">
@@ -737,7 +737,7 @@ class EmotionPodcastApp:
                             st.warning(f"Voice assistant error: {e}")
                             st.session_state.voice_enabled = False
 
-                    st.experimental_rerun()
+                    st.rerun()
 
                 if st.session_state.camera_active:
                     # Initialize camera if not already done
@@ -904,7 +904,7 @@ class EmotionPodcastApp:
                         }
                         self._process_emotion(emotion_data)
                         st.success("Recommendations generated!")
-                        st.experimental_rerun()
+                        st.rerun()
             else:
                 st.markdown("""
                 <div style="background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 20px; padding: 2rem; text-align: center; border: 1px solid rgba(255, 255, 255, 0.2); margin: 1rem 0;">
